@@ -7,6 +7,13 @@ pub enum PathRoot {
         var: &'static str,
         fallback_relative: &'static str,
     },
+    // An env-var-overridable home that defaults to %APPDATA%/<app> on Windows
+    // and ~/.<app> elsewhere (the Reasonix layout: $REASONIX_HOME, else
+    // %APPDATA%/reasonix or ~/.reasonix).
+    AppDataOrHome {
+        var: &'static str,
+        fallback_relative: &'static str,
+    },
 }
 
 impl PathRoot {
@@ -63,6 +70,24 @@ impl PathRoot {
                     } else {
                         val
                     }
+                } else {
+                    format!("{}/{}", home_dir, fallback_relative)
+                }
+            }
+            PathRoot::AppDataOrHome {
+                var,
+                fallback_relative,
+            } => {
+                if use_env_roots {
+                    let val = std::env::var(var).unwrap_or_default();
+                    if !val.trim().is_empty() {
+                        return val;
+                    }
+                    #[cfg(target_os = "windows")]
+                    if let Some(dir) = dirs::config_dir() {
+                        return dir.join(fallback_relative.trim_start_matches('.')).to_string_lossy().into_owned();
+                    }
+                    format!("{}/{}", home_dir, fallback_relative)
                 } else {
                     format!("{}/{}", home_dir, fallback_relative)
                 }
@@ -578,6 +603,24 @@ define_clients!(
         headless: false,
         parse_local: true,
         submit_default: true
+    },
+    // Reasonix stores per-workspace session transcripts under the reasonix home:
+    // `$REASONIX_HOME/projects/<workspace>/sessions/*.jsonl` on every OS, with
+    // `%APPDATA%/reasonix` (Windows) or `~/.reasonix` (Unix) as the default home.
+    // Each transcript line is a JSON message; assistant turns carry a `usage`
+    // object (promptTokens/completionTokens/cacheHitTokens/...) persisted so
+    // external trackers can read real spend back from disk.
+    Reasonix = 41 => {
+        id: "reasonix",
+        root: PathRoot::AppDataOrHome {
+            var: "REASONIX_HOME",
+            fallback_relative: ".reasonix",
+        },
+        relative: "projects",
+        pattern: "*.jsonl",
+        headless: false,
+        parse_local: true,
+        submit_default: true
     }
 );
 
@@ -630,7 +673,7 @@ mod tests {
 
     #[test]
     fn test_client_id_count() {
-        assert_eq!(ClientId::COUNT, 41);
+        assert_eq!(ClientId::COUNT, 42);
     }
 
     #[test]
@@ -655,6 +698,66 @@ mod tests {
         assert!(client.data().parse_local);
         assert!(client.data().submit_default);
         assert!(!client.data().headless);
+    }
+
+    #[test]
+    fn test_reasonix_client_registered_as_local_session_source() {
+        let client = ClientId::from_str("reasonix").expect("reasonix client should be registered");
+        assert_eq!(client.data().relative_path, "projects");
+        assert_eq!(client.data().pattern, "*.jsonl");
+        assert!(client.data().parse_local);
+        assert!(client.data().submit_default);
+        assert!(!client.data().headless);
+    }
+
+    #[test]
+    fn test_reasonix_defaults_to_appdata_on_windows_without_env_override() {
+        let _guard = env_lock().lock().unwrap();
+        let previous = std::env::var("REASONIX_HOME").ok();
+        unsafe { std::env::remove_var("REASONIX_HOME") };
+
+        let client = ClientId::from_str("reasonix").expect("reasonix client should be registered");
+        // use_env_roots=false (custom --home) always resolves to ~/.reasonix.
+        assert_eq!(
+            client
+                .data()
+                .resolve_path_with_env_strategy("/tmp/home", false),
+            "/tmp/home/.reasonix/projects"
+        );
+        // use_env_roots=true (default) resolves to %APPDATA%/reasonix on
+        // Windows and ~/.reasonix elsewhere.
+        #[cfg(target_os = "windows")]
+        {
+            let appdata = dirs::config_dir().expect("config dir on windows");
+            let expected = format!(
+                "{}{}reasonix/projects",
+                appdata.display(),
+                std::path::MAIN_SEPARATOR
+            );
+            assert_eq!(client.data().resolve_path("/tmp/home"), expected);
+        }
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(
+            client.data().resolve_path("/tmp/home"),
+            "/tmp/home/.reasonix/projects"
+        );
+
+        restore_env("REASONIX_HOME", previous);
+    }
+
+    #[test]
+    fn test_reasonix_honors_home_env_override() {
+        let _guard = env_lock().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = std::env::var("REASONIX_HOME").ok();
+        unsafe { std::env::set_var("REASONIX_HOME", "/custom/reasonix-home") };
+
+        let client = ClientId::from_str("reasonix").expect("reasonix client should be registered");
+        assert_eq!(
+            client.data().resolve_path("/tmp/home"),
+            "/custom/reasonix-home/projects"
+        );
+
+        restore_env("REASONIX_HOME", previous);
     }
 
     #[test]

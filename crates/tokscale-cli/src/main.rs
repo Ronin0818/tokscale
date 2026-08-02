@@ -999,6 +999,7 @@ pub enum ClientFilter {
     Senpi,
     #[value(alias = "auggie")]
     Augment,
+    Reasonix,
     Synthetic,
 }
 
@@ -1050,6 +1051,7 @@ impl ClientFilter {
             Self::DevinDesktop => "devin-desktop",
             Self::Senpi => "senpi",
             Self::Augment => "augment",
+            Self::Reasonix => "reasonix",
             Self::Synthetic => "synthetic",
         }
     }
@@ -1104,6 +1106,7 @@ impl ClientFilter {
             Self::DevinDesktop => Some(ClientId::DevinDesktop),
             Self::Senpi => Some(ClientId::Senpi),
             Self::Augment => Some(ClientId::Augment),
+            Self::Reasonix => Some(ClientId::Reasonix),
             Self::Synthetic => None,
         }
     }
@@ -1154,6 +1157,7 @@ impl ClientFilter {
             ClientId::DevinDesktop => Self::DevinDesktop,
             ClientId::Senpi => Self::Senpi,
             ClientId::Augment => Self::Augment,
+            ClientId::Reasonix => Self::Reasonix,
         }
     }
 
@@ -3802,6 +3806,7 @@ fn capitalize_client(client: &str) -> String {
         "devin-desktop" => "Devin Desktop".to_string(),
         "senpi" => "Senpi (OmO Native)".to_string(),
         "augment" => "Augment Code".to_string(),
+        "reasonix" => "Reasonix".to_string(),
         other => other.to_string(),
     }
 }
