@@ -1542,6 +1542,30 @@ fn parse_all_messages_with_pricing_with_env_strategy(
         }
     }
 
+    // Reasonix transcripts carry authoritative provider usage on assistant
+    // messages; cost is derived from pricing (no embedded cost is persisted).
+    // Crash-recovery forks duplicate the parent transcript, so dedup keys on
+    // each row collapse the overlap across files.
+    let mut reasonix_seen: HashSet<String> = HashSet::new();
+    let reasonix_messages: Vec<UnifiedMessage> = scan_result
+        .get(ClientId::Reasonix)
+        .par_iter()
+        .flat_map(|path| {
+            sessions::reasonix::parse_reasonix_file(path)
+                .into_iter()
+                .map(|mut msg| {
+                    apply_pricing_if_available(&mut msg, pricing);
+                    msg
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    all_messages.extend(
+        reasonix_messages
+            .into_iter()
+            .filter(|message| should_keep_deduped_message(&mut reasonix_seen, message)),
+    );
+
     // Command Code does not persist token usage or cost locally, so tokens are
     // estimated and priced. The model id comes from ~/.commandcode/config.json
     // (canonicalized, e.g. "MiniMaxAI/MiniMax-M3-Free" -> "MiniMax-M3"), not the
@@ -3222,6 +3246,21 @@ pub fn parse_local_clients(options: LocalParseOptions) -> Result<ParsedMessages,
     let augment_count = augment_msgs.len() as i32;
     counts.set(ClientId::Augment, augment_count);
     messages.extend(augment_msgs);
+
+    let reasonix_msgs_raw: Vec<UnifiedMessage> = scan_result
+        .get(ClientId::Reasonix)
+        .par_iter()
+        .flat_map(|path| sessions::reasonix::parse_reasonix_file(path))
+        .collect();
+    let mut reasonix_seen: HashSet<String> = HashSet::new();
+    let reasonix_msgs: Vec<ParsedMessage> = reasonix_msgs_raw
+        .into_iter()
+        .filter(|message| should_keep_deduped_message(&mut reasonix_seen, message))
+        .map(|message| unified_to_parsed(&message))
+        .collect();
+    let reasonix_count = reasonix_msgs.len() as i32;
+    counts.set(ClientId::Reasonix, reasonix_count);
+    messages.extend(reasonix_msgs);
 
     let commandcode_msgs: Vec<ParsedMessage> = scan_result
         .get(ClientId::CommandCode)

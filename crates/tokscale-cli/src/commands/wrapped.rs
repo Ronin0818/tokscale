@@ -1471,6 +1471,7 @@ fn client_display_name(client: &str) -> Option<&'static str> {
         "jcode" => Some("Jcode"),
         "junie" => Some("Junie"),
         "augment" => Some("Augment Code"),
+        "reasonix" => Some("Reasonix"),
         "synthetic" => Some("Synthetic"),
         _ => None,
     }
